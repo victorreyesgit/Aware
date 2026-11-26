@@ -52,6 +52,7 @@ button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-
 .totals{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:14px}
 .tools{display:flex;gap:10px;justify-content:center;margin:18px 0 6px;font-size:13px;color:var(--muted)}
 .tools button{text-decoration:underline}
+#cloud[data-backup="pending"]::after{content:" ·"}#cloud[data-backup="error"]::after{content:" ⚠️"}
 .sheet{position:fixed;inset:0;background:rgba(0,0,0,.5);display:flex;align-items:flex-end;justify-content:center;z-index:20}
 .sheet[hidden]{display:none}
 .panel{background:var(--card);width:100%;max-width:480px;max-height:92%;overflow:auto;border-radius:22px 22px 0 0;padding:18px 16px calc(18px + env(safe-area-inset-bottom,0px))}
@@ -165,7 +166,7 @@ button.ico:active{transform:scale(.92)}
     </div>
     <div id="itotals"></div>
   </div>
-  <div class="tools"><button id="exp">Export backup</button><button id="imp">Import backup</button></div>
+  <div class="tools"><button id="cloud">Cloud backup</button><button id="exp">Export backup</button><button id="imp">Import backup</button></div>
   <div class="hint" id="ver" style="text-align:center"></div>
   <input type="file" id="file" accept="application/json" hidden>
 </main>
@@ -192,6 +193,7 @@ button.ico:active{transform:scale(.92)}
   </div>
 </div>
 
+<script src="backup.js"></script>
 <script>
 const DEFGROUPS = [{id:'up', name:'Boosters', icon:'⚡'}, {id:'down', name:'Observed', icon:'👀'}];
 const DEFAULTS = [
@@ -256,6 +258,7 @@ function save() {
     localStorage.setItem(KEY, JSON.stringify(data)); localStorage.setItem(CKEY, JSON.stringify(cats));
     localStorage.setItem(GKEY, JSON.stringify(groups)); localStorage.setItem(TKEY, JSON.stringify(trash)); localStorage.setItem(MKEY, JSON.stringify(mdata));
   } catch (e) {}
+  if (window.CloudBackup) CloudBackup.changed();
 }
 
 let data = load(KEY) || {}, mdata = load(MKEY) || {}, cats = load(CKEY), groups = load(GKEY) || DEFGROUPS.map(g => Object.assign({}, g)), trash = load(TKEY) || [];
@@ -617,10 +620,25 @@ $('save').onclick = () => {
 };
 
 // ----- backup -----
+const snapshot = () => ({v:4, data, mdata, cats, groups, trash});
+function applyBackup(o) {
+  if (!o || typeof o !== 'object') throw 0;
+  if (o.v === 4) { data = o.data || {}; mdata = o.mdata || {}; cats = o.cats || []; groups = o.groups || DEFGROUPS.slice(); trash = o.trash || []; }
+  else {
+    groups = DEFGROUPS.map(g => Object.assign({}, g)); trash = []; mdata = {};
+    if (o.v === 3) { data = o.data || {}; cats = o.cats || DEFAULTS.slice(); }
+    else if (o.v === 2) { data = o.data || {}; cats = DEFAULTS.concat(o.custom || []); }
+    else { data = o; cats = DEFAULTS.slice(); }
+    adoptLegacy(); OLD.forEach(trashCat);
+  }
+  save(); render();
+}
+if (window.CloudBackup) CloudBackup.init({app: 'aware', getData: snapshot, applyData: applyBackup, button: $('cloud')});
+else $('cloud').hidden = true;
 $('exp').onclick = () => {
   try {
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([JSON.stringify({v:4, data, mdata, cats, groups, trash})], {type:'application/json'}));
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(snapshot())], {type:'application/json'}));
     a.download = 'aware-backup.json'; a.click();
   } catch (e) { alert('Export isn’t available here. It works once the app is on your own site.'); }
 };
@@ -630,23 +648,14 @@ $('file').onchange = e => {
   const r = new FileReader();
   r.onload = () => {
     try {
-      const o = JSON.parse(r.result); if (typeof o !== 'object') throw 0;
-      if (o.v === 4) { data = o.data || {}; mdata = o.mdata || {}; cats = o.cats || []; groups = o.groups || DEFGROUPS.slice(); trash = o.trash || []; }
-      else {
-        groups = DEFGROUPS.map(g => Object.assign({}, g)); trash = []; mdata = {};
-        if (o.v === 3) { data = o.data || {}; cats = o.cats || DEFAULTS.slice(); }
-        else if (o.v === 2) { data = o.data || {}; cats = DEFAULTS.concat(o.custom || []); }
-        else { data = o; cats = DEFAULTS.slice(); }
-        adoptLegacy(); OLD.forEach(trashCat);
-      }
-      save(); render();
+      applyBackup(JSON.parse(r.result));
     } catch (err) { alert('That file isn’t a valid backup.'); }
   };
   r.readAsText(f);
 };
 
 // offline support: needs service-worker.js next to this file (ignored if it isn’t there)
-const VERSION = 'v7'; let offlineOk = false;
+const VERSION = 'v8'; let offlineOk = false;
 function showVer(extra) { $('ver').textContent = 'Aware ' + VERSION + (offlineOk ? ' · offline ready ✓' : '') + (extra || ''); }
 showVer();
 window.addEventListener('error', e => showVer(' · error: ' + e.message));
